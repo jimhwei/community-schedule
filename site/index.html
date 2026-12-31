@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swim schedule</title>
+<style>
+  :root { --bg:#0b0f14; --fg:#f5f7fa; --dim:#9aa7b4; --line:#27313c; --accent:#4cc9f0; --rec:#ffd166; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font: 600 clamp(18px,1.9vw,34px)/1.3 system-ui,-apple-system,Segoe UI,sans-serif; }
+  header { display:flex; justify-content:space-between; align-items:baseline; padding:.6em 1em; border-bottom:2px solid var(--line); }
+  h1 { margin:0; font-size:1.5em; }
+  #updated { color:var(--dim); font-weight:500; font-size:.8em; }
+  .grid { display:grid; grid-template-columns: 7em repeat(var(--cols,3), 1fr); }
+  .grid > div { padding:.45em .7em; border-bottom:1px solid var(--line); }
+  .head { position:sticky; top:0; background:#121a23; color:var(--accent); font-size:1.05em; border-bottom:2px solid var(--accent)!important; }
+  .day { color:var(--fg); }
+  .day small { display:block; color:var(--dim); font-weight:500; font-size:.7em; }
+  .today .day, .day.today { color:var(--accent); }
+  .cell { display:flex; flex-wrap:wrap; gap:.3em .5em; align-content:flex-start; }
+  .t { background:#16202b; border-radius:.4em; padding:.05em .45em; white-space:nowrap; }
+  .t.rec { color:var(--rec); }
+  .none { color:#566371; font-weight:400; }
+  #msg { padding:2em 1em; font-size:1.3em; }
+  .err { color:#ff8a80; }
+</style>
+</head>
+<body>
+<header><h1>🏊 Swim schedule</h1><div id="updated"></div></header>
+<div id="msg">Loading…</div>
+<div id="app" class="grid" hidden></div>
+<script>
+const TZ = "America/Toronto", REFRESH_MS = 5 * 60 * 1000;
+const $ = id => document.getElementById(id);
+const todayStr = () => new Intl.DateTimeFormat("en-CA", {timeZone: TZ}).format(new Date());
+const nowHM = () => new Intl.DateTimeFormat("en-GB", {timeZone: TZ, hour:"2-digit", minute:"2-digit"}).format(new Date());
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function t12(hm) { let [h,m] = hm.split(":").map(Number); const ap = h >= 12 ? "pm" : "am"; h = h % 12 || 12; return m ? `${h}:${String(m).padStart(2,"0")}${ap}` : `${h}${ap}`; }
+function range(s) { const a = t12(s.start), b = t12(s.end); return a.slice(-2) === b.slice(-2) ? `${a.slice(0,-2)}–${b}` : `${a}–${b}`; }
+function dayLabel(d, today) {
+  const dt = new Date(d + "T12:00:00");
+  const w = dt.toLocaleDateString("en-CA", {weekday:"short"}), md = dt.toLocaleDateString("en-CA", {month:"short", day:"numeric"});
+  return d === today ? `<b>Today</b><small>${w} ${md}</small>` : `${w}<small>${md}</small>`;
+}
+function render(data) {
+  const today = todayStr(), hm = nowHM(), locs = data.locations;
+  const days = [];
+  for (let d = new Date(today + "T12:00:00"); ; d.setDate(d.getDate() + 1)) {
+    const s = d.toISOString().slice(0,10);
+    if (s > data.window.end) break;
+    days.push(s);
+  }
+  let h = `<div class="head"></div>` + locs.map(l => `<div class="head">${esc(l.name.replace(" Community Centre"," CC"))}</div>`).join("");
+  for (const d of days) {
+    h += `<div class="day ${d === today ? "today" : ""}">${dayLabel(d, today)}</div>`;
+    for (const l of locs) {
+      const ss = l.sessions.filter(s => s.date === d && !(d === today && s.end <= hm));
+      h += `<div class="cell">` + (ss.length
+        ? ss.map(s => `<span class="t ${s.kind === "recreational" ? "rec" : ""}" title="${esc(s.name)}">${range(s)}${s.name.toLowerCase().includes("ladies") ? " ♀" : ""}</span>`).join("")
+        : `<span class="none">—</span>`) + `</div>`;
+    }
+  }
+  const app = $("app");
+  app.style.setProperty("--cols", locs.length);
+  app.innerHTML = h; app.hidden = false; $("msg").hidden = true;
+  $("updated").textContent = "Updated " + new Date(data.generatedAt).toLocaleString("en-CA", {timeZone: TZ, dateStyle:"medium", timeStyle:"short"});
+}
+let last = null;
+async function load() {
+  try {
+    const r = await fetch("data.json?t=" + Date.now(), {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    last = await r.json(); render(last);
+  } catch (e) {
+    if (last) { render(last); $("updated").textContent += " (refresh failed, showing older data)"; }
+    else { $("msg").hidden = false; $("msg").innerHTML = `<span class="err">Couldn't load the schedule.</span> Will retry shortly. (${esc(e.message)})`; }
+  }
+}
+load(); setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
